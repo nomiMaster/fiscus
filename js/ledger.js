@@ -30,6 +30,7 @@ export function buildTx(raw, learned) {
     importKeys: raw.importKey ? [raw.importKey] : [],
     createdAt: Date.now(),
     ...(raw.sample ? { sample: true } : {}),
+    ...(raw.rawText ? { rawText: raw.rawText } : {}),
   };
 }
 

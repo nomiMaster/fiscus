@@ -6,7 +6,7 @@ import { forecast } from './forecast.js';
 import { sampleRaws, samplePlan } from './sample.js';
 
 export const APP_NAME = 'Fiscus';
-const APP_VERSION = '2.0.0';
+const APP_VERSION = '2.1.0';
 const $ = (s, el = document) => el.querySelector(s);
 const view = $('#view');
 const money = new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD' });
@@ -54,6 +54,7 @@ const SVG = {
   camera: '<svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
   file: '<svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 13h6M9 17h6"/></svg>',
   phone: '<svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg>',
+  feedback: '<svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/><path d="M9 9h6M9 12h4"/></svg>',
   search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>',
 };
 
@@ -63,6 +64,8 @@ async function boot() {
   state.learned = await db.getKV('learned', {});
   state.plan = await db.getKV('plan', defaultPlan());
   state.flags = await db.getKV('flags', {});
+  state.feedback = await db.getKV('feedback', []);
+  await reinterpretIfUpdated();
   document.querySelectorAll('.tabs [data-tab]').forEach((b) => b.addEventListener('click', () => go(b.dataset.tab)));
   $('#fab').addEventListener('click', addSheet);
   $('.sheet-close').addEventListener('click', closeSheet);
@@ -73,6 +76,25 @@ async function boot() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   window.addEventListener('hashchange', () => { const t = location.hash.slice(1); if (t && t !== state.tab) go(t); });
   go(location.hash.slice(1) || 'home');
+}
+
+// When a new version brings better rules, re-label everything you didn't set by hand.
+// The original text of each entry is kept, so nothing is lost and old data benefits from new insight.
+async function reinterpretIfUpdated() {
+  const seen = await db.getKV('appVersion', null);
+  if (seen === APP_VERSION) return;
+  if (seen && state.txs.length) {
+    const changed = [];
+    for (const t of state.txs) {
+      t.items = t.items.map((i) => enrichItem(i, state.learned));
+      if (t.userCategory) continue;
+      const c = categorize({ amount: t.amount, merchant: t.merchant, description: t.description + ' ' + (t.extraDescription || ''), items: t.items }, state.learned);
+      t.category = c.category; t.subcategory = c.subcategory; t.how = c.how;
+      changed.push(t);
+    }
+    await db.putManyTx(state.txs);
+  }
+  await db.setKV('appVersion', APP_VERSION);
 }
 
 function go(tab) {
@@ -189,7 +211,7 @@ function renderHome() {
 
   view.innerHTML = `
     <section class="hero">
-      <div class="top"><div class="brand"><i></i>${APP_NAME}</div><button class="icon-btn" id="settings" aria-label="Settings">${SVG.gear}</button></div>
+      <div class="top"><div class="brand"><i></i>${APP_NAME}</div><div class="row" style="gap:8px"><button class="icon-btn" id="fb" aria-label="Report a bug or idea">${SVG.feedback}</button><button class="icon-btn" id="settings" aria-label="Settings">${SVG.gear}</button></div></div>
       ${hero}
     </section>
     <div class="quick">
@@ -219,6 +241,7 @@ function renderHome() {
     <div style="height:10px"></div>
   `;
   $('#settings').onclick = settingsSheet;
+  $('#fb').onclick = feedbackSheet;
   const cta = $('#hero-cta'); if (cta) cta.onclick = () => go('plan');
   view.querySelectorAll('[data-q]').forEach((b) => (b.onclick = () => ({ say: saySheet, scan: () => $('#photo-input').click(), import: () => $('#file-input').click(), applepay: applePayGuide })[b.dataset.q]()));
   view.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => go(b.dataset.go)));
@@ -422,7 +445,7 @@ function saySheet() {
       try { rec.start(); } catch { mic.classList.remove('live'); }
     };
     sv.onclick = async () => {
-      const raws = parsed.filter((r) => r.ok).map((r) => ({ date: r.date, amount: r.amount, merchant: r.merchant, description: r.description, items: r.items, source: 'dictation' }));
+      const raws = parsed.filter((r) => r.ok).map((r) => ({ date: r.date, amount: r.amount, merchant: r.merchant, description: r.description, items: r.items, source: 'dictation', rawText: r.description }));
       const res = await ingest(raws);
       closeSheet(); rerender();
       toast(res.merged ? 'Saved, and matched with your Apple Pay or bank entry' : `Saved ${res.added} ${res.added === 1 ? 'entry' : 'entries'}`);
@@ -467,7 +490,7 @@ function showReceiptReview(r, rawText) {
       $('#r-save', el).onclick = async () => {
         const total = Math.round(parseFloat($('#r-t').value) * 100) || sum;
         if (!total) return toast('Need a total to save');
-        const res = await ingest([{ date: $('#r-d').value || todayStr(), amount: -Math.abs(total), merchant: $('#r-m').value.trim(), items, source: 'receipt', description: '' }]);
+        const res = await ingest([{ date: $('#r-d').value || todayStr(), amount: -Math.abs(total), merchant: $('#r-m').value.trim(), items, source: 'receipt', description: '', rawText }]);
         closeSheet(); rerender();
         toast(res.merged ? 'Receipt saved and matched to your Apple Pay or bank entry' : 'Receipt saved');
       };
@@ -763,7 +786,10 @@ function settingsSheet() {
     <div class="card"><p class="small muted" style="margin-top:0">Everything lives only on this phone. Save a backup now and then (to iCloud Drive or Files) so nothing is lost if the phone is.</p>
       <button class="btn" id="backup">Save a backup</button>
       <button class="btn secondary" id="restore">Restore a backup</button>
-      <button class="btn secondary" id="csvout">Export as a spreadsheet (CSV)</button></div>
+      <button class="btn secondary" id="csvout">Export as spreadsheets (CSV)</button>
+      <p class="small muted" style="margin:10px 0 0">The backup is a complete, documented file (format ${SCHEMA_VERSION}): every entry with its labels, items, where it came from and the original text, plus your plan and notes. Any future app can import it.</p></div>
+    <h4>Help make ${APP_NAME} better</h4>
+    <button class="action" id="fbopen"><span class="ico">${SVG.feedback}</span><span class="grow"><b>Report a bug or idea</b><span class="s">${(state.feedback || []).length} note${(state.feedback || []).length === 1 ? '' : 's'} saved</span></span><span class="muted">›</span></button>
     <h4>Apple Pay capture</h4>
     <button class="action" id="apguide"><span class="ico">${SVG.phone}</span><span class="grow"><b>Setup steps</b><span class="s">An iPhone Shortcut notes every tap</span></span><span class="muted">›</span></button>
     <h4>About</h4>
@@ -779,6 +805,7 @@ function settingsSheet() {
     $('#restore', el).onclick = () => $('#file-input').click();
     $('#csvout', el).onclick = exportCSV;
     $('#apguide', el).onclick = applePayGuide;
+    $('#fbopen', el).onclick = feedbackSheet;
     const rs = $('#rmsample', el); if (rs) rs.onclick = () => { closeSheet(); clearSample(); };
     const ls = $('#ldsample', el); if (ls) ls.onclick = () => { closeSheet(); loadSample(); };
     $('#wipe', el).onclick = () => openSheet(`<h3>Erase everything?</h3><p>This deletes all entries, learned categories and your plan from this phone. Save a backup first if you might want it back.</p><button class="btn danger" id="wipe2">Yes, erase it all</button>`, (e2) => {
@@ -799,8 +826,23 @@ async function shareOrDownload(name, text, type) {
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 
+const SCHEMA_VERSION = 1;
+const SCHEMA_DOC = {
+  about: 'Fiscus data export. Amounts are whole cents in AUD: negative = money out, positive = money in. Dates are YYYY-MM-DD (local). Full description: https://github.com/nomiMaster/fiscus/blob/main/DATA-FORMAT.md',
+  transaction: {
+    id: 'unique id', date: 'date of the purchase', amount: 'cents, negative = spending', merchant: 'tidied shop/payer name', merchantKey: 'normalised key used for learning',
+    description: 'description as given (bank text or what you said)', extraDescription: 'extra text from a matched second source', rawText: 'original source text: bank CSV row, Apple Pay log line, receipt OCR text or dictation',
+    category: 'top-level category', subcategory: 'sub-category', how: 'rule | learned | items | invented (how the category was chosen)', userCategory: 'true if you set it by hand',
+    sources: 'every source this entry was seen in: csv, applepay, receipt, dictation', importKeys: 'keys used to skip duplicates', matched: 'true if several sources were joined', bankDate: 'date on the bank statement if different',
+    items: 'line items: name, qty, total (cents), unitPrice, category, subcategory, product, size {qty, unit}, perUnit (cents per L or kg)', sample: 'true for sample data', createdAt: 'ms timestamp when saved',
+  },
+  learned: 'merchants: merchantKey -> {category, subcategory}; items: product key -> {category, subcategory, product}',
+  plan: 'forecast settings; money in cents',
+  feedback: 'your bug reports and ideas',
+};
+
 async function backup() {
-  const data = { app: 'fiscus', version: 2, exportedAt: new Date().toISOString(), txs: state.txs, learned: state.learned, plan: state.plan };
+  const data = { app: 'fiscus', schemaVersion: SCHEMA_VERSION, appVersion: APP_VERSION, exportedAt: new Date().toISOString(), schema: SCHEMA_DOC, txs: state.txs, learned: state.learned, plan: state.plan, feedback: state.feedback || [] };
   await shareOrDownload(`${APP_NAME.toLowerCase()}-backup-${todayStr()}.json`, JSON.stringify(data), 'application/json');
 }
 
@@ -814,17 +856,53 @@ async function restoreBackup(text) {
       state.learned = { merchants: { ...(state.learned.merchants || {}), ...((data.learned || {}).merchants || {}) }, items: { ...(state.learned.items || {}), ...((data.learned || {}).items || {}) } };
       await saveLearned();
       if (data.plan) { state.plan = data.plan; await savePlan(); }
+      if (Array.isArray(data.feedback)) { const have = new Set((state.feedback || []).map((f) => f.id)); state.feedback = [...(state.feedback || []), ...data.feedback.filter((f) => !have.has(f.id))]; await db.setKV('feedback', state.feedback); }
       state.txs = await db.allTx();
       closeSheet(); rerender(); toast(`Restored ${data.txs.length} entries`);
     };
   });
 }
 
-function exportCSV() {
-  const q = (s) => `"${String(s ?? '').replace(/"/g, '""')}"`;
-  const rows = [['Date', 'Amount', 'Merchant', 'Category', 'Subcategory', 'Items', 'Sources', 'Description']];
-  for (const t of state.txs.slice().sort((a, b) => a.date.localeCompare(b.date))) rows.push([t.date, (t.amount / 100).toFixed(2), t.merchant, t.category, t.subcategory, t.items.map((i) => `${i.name} ${i.total != null ? (i.total / 100).toFixed(2) : ''}`).join('; '), t.sources.join('+'), t.description]);
-  shareOrDownload(`${APP_NAME.toLowerCase()}-transactions-${todayStr()}.csv`, rows.map((r) => r.map(q).join(',')).join('\n'), 'text/csv');
+async function exportCSV() {
+  const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const csv = (rows) => rows.map((r) => r.map(q).join(',')).join('\n');
+  const sorted = state.txs.slice().sort((a, b) => a.date.localeCompare(b.date));
+  const tx = [['id', 'date', 'amount', 'merchant', 'category', 'subcategory', 'sources', 'item_count', 'description', 'raw_text']];
+  for (const t of sorted) tx.push([t.id, t.date, (t.amount / 100).toFixed(2), t.merchant, t.category, t.subcategory, t.sources.join('+'), t.items.length, t.description, t.rawText || '']);
+  const it = [['transaction_id', 'date', 'merchant', 'item', 'qty', 'total', 'unit_price', 'price_per_unit', 'per', 'category', 'subcategory', 'product', 'season']];
+  for (const t of sorted) for (const i of t.items) it.push([t.id, t.date, t.merchant, i.name, i.qty, i.total != null ? (i.total / 100).toFixed(2) : '', i.unitPrice != null ? (i.unitPrice / 100).toFixed(2) : '', i.perUnit ? (i.perUnit / 100).toFixed(2) : '', i.perUnitLabel ? i.perUnitLabel.slice(1) : '', i.category, i.subcategory, i.product, season(t.date)]);
+  const d = todayStr(), n = APP_NAME.toLowerCase();
+  const files = [new File([csv(tx)], `${n}-transactions-${d}.csv`, { type: 'text/csv' }), new File([csv(it)], `${n}-items-${d}.csv`, { type: 'text/csv' })];
+  if (navigator.canShare && navigator.canShare({ files })) { try { await navigator.share({ files }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  for (const f of files) await shareOrDownload(f.name, await f.text(), 'text/csv');
+}
+
+// ---------- Feedback (bugs, ideas, changes) ----------
+const REPO = 'nomiMaster/fiscus';
+function feedbackSheet() {
+  const list = state.feedback || [];
+  openSheet(`<h3>Report a bug or idea</h3>
+    <div class="seg" style="margin:0 0 10px">${['Bug', 'Idea', 'Change'].map((k, i) => `<button data-kind="${k}" class="${i === 0 ? 'on' : ''}">${k}</button>`).join('')}</div>
+    <textarea id="fbtext" placeholder="What happened, or what would you like? e.g. “The receipt from Aldi missed two items” or “Show fuel price per litre”"></textarea>
+    <p class="small muted" style="margin:8px 4px">Saved on your phone with the app version and the screen you were on. Tap <b>Send to GitHub</b> to pass it to Claude to fix; no money data is included unless you type it.</p>
+    <button class="btn" id="fbsave">Save note</button>
+    ${list.length ? `<h4>Your notes</h4><div class="list">${list.slice().reverse().map((f) => `<div class="li" style="align-items:flex-start"><span class="grow"><span class="tag ${f.kind === 'Bug' ? 'warn' : ''}">${esc(f.kind)}</span><span style="display:block;white-space:pre-wrap">${esc(f.text)}</span><span class="s">${esc(f.date)} · ${esc(f.screen)} · v${esc(f.appVersion)}${f.sent ? ' · sent' : ''}</span></span><a class="link small" style="white-space:nowrap" href="${issueUrl(f)}" target="_blank" rel="noopener" data-sent="${f.id}">Send to GitHub</a></div>`).join('')}</div>` : ''}`, (el) => {
+    let kind = 'Bug';
+    el.querySelectorAll('[data-kind]').forEach((b) => (b.onclick = () => { kind = b.dataset.kind; el.querySelectorAll('[data-kind]').forEach((x) => x.classList.toggle('on', x === b)); }));
+    $('#fbsave', el).onclick = async () => {
+      const text = $('#fbtext', el).value.trim();
+      if (!text) return toast('Type a few words first');
+      state.feedback = [...list, { id: Date.now().toString(36), kind, text, date: todayStr(), screen: state.tab, appVersion: APP_VERSION, device: navigator.userAgent.replace(/^.*?\(([^)]*)\).*$/, '$1') }];
+      await db.setKV('feedback', state.feedback);
+      toast('Saved. Tap “Send to GitHub” when you’re ready'); feedbackSheet();
+    };
+    el.querySelectorAll('[data-sent]').forEach((a) => a.addEventListener('click', async () => { const f = state.feedback.find((x) => x.id === a.dataset.sent); if (f) { f.sent = true; await db.setKV('feedback', state.feedback); } }));
+  });
+}
+function issueUrl(f) {
+  const title = `[${f.kind}] ${f.text.split('\n')[0].slice(0, 70)}`;
+  const body = `${f.text}\n\n---\nApp version: ${f.appVersion}\nScreen: ${f.screen}\nDate: ${f.date}\nDevice: ${f.device || ''}`;
+  return `https://github.com/${REPO}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}&labels=${encodeURIComponent(f.kind.toLowerCase())}`;
 }
 
 function applePayGuide() {

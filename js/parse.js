@@ -295,7 +295,7 @@ export function parseBankCSV(text, ref = new Date()) {
     if (!amount) continue;
     const desc = (r[descCol] || '').trim();
     const mname = merchantNameCol >= 0 ? (r[merchantNameCol] || '').trim() : '';
-    out.push({ date, amount, description: desc, merchant: mname || desc });
+    out.push({ date, amount, description: desc, merchant: mname || desc, rawText: r.join(',') });
   }
   return { ok: true, rows: out };
 }
@@ -317,7 +317,7 @@ export function parseApplePayLog(text, ref = new Date()) {
     if (!date || !cents) continue;
     // The Transaction trigger reports purchases as positive amounts; treat them as spending.
     const isRefund = /refund|-/.test(amt);
-    out.push({ date, amount: isRefund ? Math.abs(cents) : -Math.abs(cents), merchant, card, stamp: when });
+    out.push({ date, amount: isRefund ? Math.abs(cents) : -Math.abs(cents), merchant, card, stamp: when, rawText: line });
   }
   return out;
 }
