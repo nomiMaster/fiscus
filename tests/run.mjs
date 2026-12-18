@@ -68,3 +68,18 @@ console.log(JSON.stringify({e:f.earnings, x:f.expenses, s:f.savings, low:f.low, 
 eq('forecast pay count', f.events.filter(e=>e.kind==='pay').length, 3);
 eq('forecast shortfall', !!f.shortfall, true);
 console.log(fails ? `${fails} FAILED` : 'ALL PASSED');
+// Issue #1
+{
+  const r1 = parseSpoken('Chicken kebab for $18.5 from Kebabs on High', ref);
+  eq('#1 kebab', [r1.amount, r1.merchant, r1.items.map(i=>[i.name,i.total])], [-1850, 'Kebabs on High', [['Chicken kebab',1850]]]);
+  const r2 = parseSpoken('$18.50 kebab at Kebabs on High yesterday', ref);
+  eq('#1 order2', [r2.amount, r2.merchant, r2.items[0]?.name, r2.date], [-1850, 'Kebabs on High', 'Kebab', '2026-12-15']);
+  const r3 = parseSpoken('18.5 chicken kebab Kebabs on High', ref); console.log(JSON.stringify(r3));
+  eq('#1 no $', r3.amount, -1850);
+  const r4 = parseSpoken('spent 45 dollars at Woolworths on milk and bread', ref);
+  eq('woolies on items', [r4.amount, r4.merchant, r4.items.map(i=>i.name)], [-4500, 'Woolworths', ['Milk','Bread']]);
+  const r5 = parseSpoken('lunch at Pizza on the Park for $22', ref);
+  eq('pizza on the park', [r5.amount, r5.merchant, r5.items.map(i=>i.name)], [-2200, 'Pizza on the Park', ['Lunch']]);
+  eq('cat kebab', categorize({amount:-1850, merchant:'Kebabs on High', items:[{name:'Chicken kebab'}]}).category, 'Eating out');
+}
+console.log(fails ? `${fails} FAILED` : 'ALL PASSED');

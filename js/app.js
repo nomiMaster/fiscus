@@ -6,7 +6,7 @@ import { forecast } from './forecast.js';
 import { sampleRaws, samplePlan } from './sample.js';
 
 export const APP_NAME = 'Fiscus';
-const APP_VERSION = '2.1.0';
+const APP_VERSION = '2.2.0';
 const $ = (s, el = document) => el.querySelector(s);
 const view = $('#view');
 const money = new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD' });
@@ -269,7 +269,7 @@ function monthCard(m) {
     <div class="row between"><div><div class="small muted">Spent</div><div class="stat-big">${fmt0(spent)}</div></div>
     ${prevSame ? `<span class="delta ${diff > 0 ? 'up' : 'down'}">${diff > 0 ? '▲' : '▼'} ${fmt0(Math.abs(diff))} vs last month</span>` : ''}</div>
     ${paceChart(m)}
-    ${cats.length ? `<div class="donut-wrap" style="margin-top:14px">${donut(top, spent)}<div class="legend">${top.map(([c, v]) => `<button class="lg" ${c !== 'Everything else' ? `data-cat="${esc(c)}"` : ''}><b style="background:${c === 'Everything else' ? 'var(--line)' : colorFor(c)}"></b><span class="nm">${esc(c)}</span><span class="n">${fmt0(v)}</span></button>`).join('')}</div></div>` : ''}
+    ${cats.length ? `<div class="donut-wrap" style="margin-top:14px">${donut(top, spent)}<div class="legend">${top.map(([c, v]) => `<button class="lg" ${c !== 'Everything else' ? `data-cat="${esc(c)}"` : ''}><b style="background:${c === 'Everything else' ? 'var(--line)' : colorFor(c)}"></b><span class="nm">${esc(c)}</span><span class="n">${fmt(v)}</span></button>`).join('')}</div></div>` : ''}
   </div>`;
 }
 
@@ -418,7 +418,8 @@ function saySheet() {
   openSheet(`<h3>Say or type it</h3>
     <div class="say-wrap"><textarea id="say" placeholder="Spent $45 at Woolworths on milk and bread"></textarea>
     <button class="mic" id="mic" aria-label="Dictate">${SVG.mic}</button></div>
-    <p class="small muted" style="margin:8px 4px">Examples: “milk $3.10 and bread $4.50 at Coles yesterday” · “$60 petrol at BP” · “got paid $1,200”. One per line for several.</p>
+    <div id="mic-hint" class="okbox small" style="margin-top:8px" hidden>Tap the <b>microphone key</b> at the bottom right of your keyboard (next to the space bar) and speak. Tap it again when you're done.</div>
+    <p class="small muted" style="margin:8px 4px">Say it in any order, e.g. “chicken kebab $18.50 from Kebabs on High”, “milk $3.10 and bread $4.50 at Coles yesterday”, “got paid $1,200”. One per line for several.</p>
     <div id="say-preview"></div>
     <button class="btn" id="say-save" style="margin-top:12px" disabled>Save</button>`, (el) => {
     const ta = $('#say', el), pv = $('#say-preview', el), sv = $('#say-save', el), mic = $('#mic', el);
@@ -434,13 +435,16 @@ function saySheet() {
       sv.disabled = !parsed.some((r) => r.ok);
     };
     ta.addEventListener('input', update);
+    // iPhone Home Screen apps don't allow the web speech service, so use the keyboard's own dictation there.
+    const iosApp = /iPhone|iPad|iPod/.test(navigator.userAgent) && (navigator.standalone || matchMedia('(display-mode: standalone)').matches);
+    const hint = () => { ta.focus(); $('#mic-hint', el).hidden = false; };
     mic.onclick = () => {
-      if (!SR) { ta.focus(); toast('Tap the 🎤 on your keyboard to dictate'); return; }
+      if (!SR || iosApp) { hint(); return; }
       const rec = new SR(); rec.lang = 'en-AU'; rec.interimResults = true;
       const base = ta.value ? ta.value.trimEnd() + '\n' : '';
       mic.classList.add('live');
       rec.onresult = (e) => { ta.value = base + [...e.results].map((r) => r[0].transcript).join(''); update(); };
-      rec.onerror = () => { mic.classList.remove('live'); ta.focus(); toast('Tap the 🎤 on your keyboard to dictate'); };
+      rec.onerror = () => { mic.classList.remove('live'); hint(); };
       rec.onend = () => mic.classList.remove('live');
       try { rec.start(); } catch { mic.classList.remove('live'); }
     };
@@ -450,7 +454,7 @@ function saySheet() {
       closeSheet(); rerender();
       toast(res.merged ? 'Saved, and matched with your Apple Pay or bank entry' : `Saved ${res.added} ${res.added === 1 ? 'entry' : 'entries'}`);
     };
-    setTimeout(() => ta.focus(), 250);
+    ta.focus(); // inside the tap, so iOS opens the keyboard (with its mic key) straight away
   });
 }
 
@@ -577,7 +581,7 @@ function insItems(el) {
       const change = first && lk && first !== lk ? (key(lk) - key(first)) / key(first) : 0;
       return `<button class="li" data-p="${esc(p.product)}">${icon(p.category).replace(/>[^<]*<\/span>$/, `>${esc(p.product[0])}</span>`)}
       <span class="grow"><span class="t">${esc(p.product)}</span><span class="s">${esc(p.category)} · bought ${p.buys.length}×${last.unitPrice ? ` · last ${fmt(last.unitPrice)}` : ''}</span></span>
-      <span style="text-align:right"><span class="amt" style="display:block">${fmt0(p.spend)}</span>${change ? `<span class="small ${change > 0 ? 'bad' : 'pos'}">${change > 0 ? '▲' : '▼'}${Math.abs(change * 100).toFixed(0)}%</span>` : ''}</span></button>`;
+      <span style="text-align:right"><span class="amt" style="display:block">${p.spend < 10000 ? fmt(p.spend) : fmt0(p.spend)}</span>${change ? `<span class="small ${change > 0 ? 'bad' : 'pos'}">${change > 0 ? '▲' : '▼'}${Math.abs(change * 100).toFixed(0)}%</span>` : ''}</span></button>`;
     }).join('')}</div>`;
     $('#ilist').querySelectorAll('[data-p]').forEach((b) => (b.onclick = () => showProduct(list.find((p) => p.product === b.dataset.p))));
   };
@@ -789,7 +793,7 @@ function settingsSheet() {
       <button class="btn secondary" id="csvout">Export as spreadsheets (CSV)</button>
       <p class="small muted" style="margin:10px 0 0">The backup is a complete, documented file (format ${SCHEMA_VERSION}): every entry with its labels, items, where it came from and the original text, plus your plan and notes. Any future app can import it.</p></div>
     <h4>Help make ${APP_NAME} better</h4>
-    <button class="action" id="fbopen"><span class="ico">${SVG.feedback}</span><span class="grow"><b>Report a bug or idea</b><span class="s">${(state.feedback || []).length} note${(state.feedback || []).length === 1 ? '' : 's'} saved</span></span><span class="muted">›</span></button>
+    <button class="action" id="fbopen"><span class="ico">${SVG.feedback}</span><span class="grow"><b>Report a bug or idea</b><span class="s">Private notes you can share with Claude · ${(state.feedback || []).length} saved</span></span><span class="muted">›</span></button>
     <h4>Apple Pay capture</h4>
     <button class="action" id="apguide"><span class="ico">${SVG.phone}</span><span class="grow"><b>Setup steps</b><span class="s">An iPhone Shortcut notes every tap</span></span><span class="muted">›</span></button>
     <h4>About</h4>
@@ -878,31 +882,43 @@ async function exportCSV() {
 }
 
 // ---------- Feedback (bugs, ideas, changes) ----------
-const REPO = 'nomiMaster/fiscus';
+// Notes stay on the phone. Sharing goes through the iOS share sheet (or clipboard) so you choose where they go;
+// nothing is posted anywhere public.
+function noteText(f) {
+  return `[${f.kind}] ${f.text}\n(${APP_NAME} v${f.appVersion} · ${f.screen} screen · ${f.date}${f.device ? ' · ' + f.device : ''})`;
+}
+async function shareText(text) {
+  if (navigator.share) {
+    try { await navigator.share({ text }); return true; } catch (e) { if (e.name === 'AbortError') return false; }
+  }
+  try { await navigator.clipboard.writeText(text); toast('Copied. Paste it into your Claude chat'); return true; } catch { toast("Couldn't share or copy on this device"); return false; }
+}
 function feedbackSheet() {
   const list = state.feedback || [];
+  const unsent = list.filter((f) => !f.sent);
   openSheet(`<h3>Report a bug or idea</h3>
     <div class="seg" style="margin:0 0 10px">${['Bug', 'Idea', 'Change'].map((k, i) => `<button data-kind="${k}" class="${i === 0 ? 'on' : ''}">${k}</button>`).join('')}</div>
     <textarea id="fbtext" placeholder="What happened, or what would you like? e.g. “The receipt from Aldi missed two items” or “Show fuel price per litre”"></textarea>
-    <p class="small muted" style="margin:8px 4px">Saved on your phone with the app version and the screen you were on. Tap <b>Send to GitHub</b> to pass it to Claude to fix; no money data is included unless you type it.</p>
+    <p class="small muted" style="margin:8px 4px">Notes stay private on your phone. When you're ready, tap <b>Share</b> and send them to your Claude project chat (or copy and paste). Nothing is posted publicly.</p>
     <button class="btn" id="fbsave">Save note</button>
-    ${list.length ? `<h4>Your notes</h4><div class="list">${list.slice().reverse().map((f) => `<div class="li" style="align-items:flex-start"><span class="grow"><span class="tag ${f.kind === 'Bug' ? 'warn' : ''}">${esc(f.kind)}</span><span style="display:block;white-space:pre-wrap">${esc(f.text)}</span><span class="s">${esc(f.date)} · ${esc(f.screen)} · v${esc(f.appVersion)}${f.sent ? ' · sent' : ''}</span></span><a class="link small" style="white-space:nowrap" href="${issueUrl(f)}" target="_blank" rel="noopener" data-sent="${f.id}">Send to GitHub</a></div>`).join('')}</div>` : ''}`, (el) => {
+    ${unsent.length > 1 ? `<button class="btn secondary" id="fball">Share all ${unsent.length} new notes</button>` : ''}
+    ${list.length ? `<h4>Your notes</h4><div class="list">${list.slice().reverse().map((f) => `<div class="li" style="align-items:flex-start"><span class="grow"><span class="tag ${f.kind === 'Bug' ? 'warn' : ''}">${esc(f.kind)}</span>${f.sent ? '<span class="tag">Shared</span>' : ''}<span style="display:block;white-space:pre-wrap">${esc(f.text)}</span><span class="s">${esc(f.date)} · ${esc(f.screen)} · v${esc(f.appVersion)}</span></span>
+      <span style="display:flex;flex-direction:column;gap:8px;align-items:flex-end"><button class="link small" data-share="${f.id}">Share</button><button class="link small" style="color:var(--muted)" data-del="${f.id}">Delete</button></span></div>`).join('')}</div>` : ''}`, (el) => {
     let kind = 'Bug';
     el.querySelectorAll('[data-kind]').forEach((b) => (b.onclick = () => { kind = b.dataset.kind; el.querySelectorAll('[data-kind]').forEach((x) => x.classList.toggle('on', x === b)); }));
+    const mark = async (ids) => { for (const f of state.feedback) if (ids.includes(f.id)) f.sent = true; await db.setKV('feedback', state.feedback); feedbackSheet(); };
     $('#fbsave', el).onclick = async () => {
       const text = $('#fbtext', el).value.trim();
       if (!text) return toast('Type a few words first');
       state.feedback = [...list, { id: Date.now().toString(36), kind, text, date: todayStr(), screen: state.tab, appVersion: APP_VERSION, device: navigator.userAgent.replace(/^.*?\(([^)]*)\).*$/, '$1') }];
       await db.setKV('feedback', state.feedback);
-      toast('Saved. Tap “Send to GitHub” when you’re ready'); feedbackSheet();
+      toast('Saved. Share it when you’re ready'); feedbackSheet();
     };
-    el.querySelectorAll('[data-sent]').forEach((a) => a.addEventListener('click', async () => { const f = state.feedback.find((x) => x.id === a.dataset.sent); if (f) { f.sent = true; await db.setKV('feedback', state.feedback); } }));
+    const all = $('#fball', el);
+    if (all) all.onclick = async () => { if (await shareText(`${APP_NAME} feedback (${unsent.length} notes)\n\n` + unsent.map(noteText).join('\n\n'))) mark(unsent.map((f) => f.id)); };
+    el.querySelectorAll('[data-share]').forEach((b) => (b.onclick = async () => { const f = state.feedback.find((x) => x.id === b.dataset.share); if (f && await shareText(noteText(f))) mark([f.id]); }));
+    el.querySelectorAll('[data-del]').forEach((b) => (b.onclick = async () => { state.feedback = state.feedback.filter((x) => x.id !== b.dataset.del); await db.setKV('feedback', state.feedback); feedbackSheet(); }));
   });
-}
-function issueUrl(f) {
-  const title = `[${f.kind}] ${f.text.split('\n')[0].slice(0, 70)}`;
-  const body = `${f.text}\n\n---\nApp version: ${f.appVersion}\nScreen: ${f.screen}\nDate: ${f.date}\nDevice: ${f.device || ''}`;
-  return `https://github.com/${REPO}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}&labels=${encodeURIComponent(f.kind.toLowerCase())}`;
 }
 
 function applePayGuide() {

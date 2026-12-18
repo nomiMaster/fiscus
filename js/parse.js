@@ -80,90 +80,111 @@ function wordsToNumbers(t) {
   });
 }
 
-export function parseSpoken(input, ref = new Date()) {
-  let t = ' ' + (input || '').toLowerCase().replace(/[“”"]/g, '') + ' ';
-  t = wordsToNumbers(t);
-  t = t.replace(/(\d+)\s*dollars?\s*(?:and\s*)?(\d{1,2})\s*(?:cents?|c)\b/g, (m, d, c) => `$${d}.${c.padStart(2, '0')} `);
-  t = t.replace(/(\d+)\s*(?:dollars?|bucks)\s+(\d{1,2})\b(?!\s*(?:dollars?|bucks|items?|x\b))/g, (m, d, c) => `$${d}.${c.padStart(2, '0')} `);
-  t = t.replace(/(\d+)\s*(dollars?|bucks)\b/g, '$$$1 ');
-  t = t.replace(/(\d+)\s*cents?\b/g, (m, c) => `$0.${c.padStart(2, '0')} `);
+const FILLER = /\b(i|i've|ive|just|spent|spend|bought|buy|paid|pay for|purchased|got|grabbed|had|some|a|an|the|for|on|of|it|was|cost|costing|total|plus|then|also|me|today)\b/g;
+const ITEM_HINT = /\b(milk|bread|eggs?|coffee|tea|lunch|dinner|breakfast|petrol|fuel|groceries|kebab|pizza|burger|beer|wine|chips|snacks?|fruit|veg|meat|chicken|beef|rice|pasta|water|juice|cheese|butter|yoghurt|bananas?|apples?)\b/;
 
-  // Date words
+function cleanPhrase(x) {
+  return (x || '').replace(/[,.;:!?]+$/g, '').replace(/^\s*(and|&|,)\s*/, '').replace(/\s+/g, ' ').trim();
+}
+function splitItems(x) {
+  return x.split(/,|\band\b|&|\bplus\b/).map((p) => cleanPhrase(p.replace(/^\s*(some|a|an|the|for|on)\s+/, ''))).filter((p) => p.length > 1 && !/^(me|it|that|this|them)$/.test(p));
+}
+
+// Free speech in, structured entry out. Works with any word order, e.g.
+// "chicken kebab for $18.5 from Kebabs on High", "$18.50 kebab at Kebabs on High yesterday",
+// "spent $45 at Woolworths on milk and bread", "milk $3.10 and bread $4.50 at Coles", "got paid $1,200".
+export function parseSpoken(input, ref = new Date()) {
+  let t = ' ' + (input || '').toLowerCase().replace(/[“”"]/g, '').replace(/[’]/g, "'") + ' ';
+  t = wordsToNumbers(t);
+  t = t.replace(/(\d+)\s*dollars?\s*(?:and\s*)?(\d{1,2})\s*(?:cents?|c)\b/g, (m, d, c) => ` $${d}.${c.padStart(2, '0')} `);
+  t = t.replace(/(\d+)\s*(?:dollars?|bucks)\s+(\d{1,2})\b(?!\s*(?:dollars?|bucks|items?|x\b))/g, (m, d, c) => ` $${d}.${c.padStart(2, '0')} `);
+  t = t.replace(/(\d+(?:[.,]\d{1,2})?)\s*(dollars?|bucks|aud)\b/g, ' $$$1 ');
+  t = t.replace(/(\d+)\s*cents?\b/g, (m, c) => ` $0.${c.padStart(2, '0')} `);
+
+  // ---- date ----
   let date = todayStr(ref);
   const rd = fmtDate(ref);
   let m;
-  if (/\byesterday\b/.test(t)) date = addDays(rd, -1);
-  else if (/\bday before yesterday\b/.test(t)) date = addDays(rd, -2);
+  if (/\bday before yesterday\b/.test(t)) date = addDays(rd, -2);
+  else if (/\byesterday\b|\blast night\b/.test(t)) date = addDays(rd, -1);
   else if ((m = t.match(/\b(\d+)\s*days?\s*ago\b/))) date = addDays(rd, -Number(m[1]));
   else if ((m = t.match(/\b(?:last|on)\s+(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/))) {
     const want = WEEKDAYS.indexOf(m[1]);
     let diff = (ref.getDay() - want + 7) % 7; if (diff === 0) diff = 7;
     date = addDays(rd, -diff);
-  } else if ((m = t.match(/\bon\s+(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)?(?:\s+of)?\s+([a-z]{3,9})\b/))) {
+  } else if ((m = t.match(/\bon\s+(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)?(?:\s+of)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/))) {
     date = parseDate(`${m[1]} ${m[2]}`, ref) || date;
   } else if ((m = t.match(/\b(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\b/))) {
-    const p = m[1].split('/');
-    date = parseDate(`${p[0]}/${p[1]}/${p[2] || ref.getFullYear()}`, ref) || date;
+    const q = m[1].split('/');
+    date = parseDate(`${q[0]}/${q[1]}/${q[2] || ref.getFullYear()}`, ref) || date;
   }
-  const dateWordsRe = /\b(yesterday|day before yesterday|today|this morning|tonight|last night|\d+\s*days?\s*ago|(?:last|on)\s+(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday)|on\s+(?:the\s+)?\d{1,2}(?:st|nd|rd|th)?(?:\s+of)?\s+[a-z]{3,9}|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\b/g;
-  t = t.replace(dateWordsRe, ' ');
+  t = t.replace(/\b(day before yesterday|yesterday|today|this morning|this arvo|this afternoon|tonight|last night|\d+\s*days?\s*ago|(?:last|on)\s+(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday)|on\s+(?:the\s+)?\d{1,2}(?:st|nd|rd|th)?(?:\s+of)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\b/g, ' ');
 
-  // Income?
   const income = /\b(got paid|paid me|pay ?day|salary|wages?|income|earned|received|refund(?:ed)?|got back|deposit)\b/.test(t);
 
-  // Amounts. Pattern "<item> <amount>" pairs give item prices; otherwise the biggest/first amount is the total.
-  const amountRe = /\$\s?(\d+(?:[.,]\d{1,2})?)|\b(\d+[.,]\d{2})\b|\b(\d+)\b(?=\s*(?:aud|for|on|at|$))/g;
+  // ---- amounts: "$18.5", "$18.50", "18.50", or a bare number before for/at/from/end ----
+  const amtRe = /\$\s?(\d[\d,]*(?:\.\d{1,2})?)|(?<![\w.$])(\d+\.\d{1,2})(?![\w.])|(?<![\w.$\/])(\d+)(?=\s+(?:for|at|from|on)\b|\s*$)/g;
   const amts = [];
-  while ((m = amountRe.exec(t))) {
-    const raw = m[1] || m[2] || m[3];
-    amts.push({ cents: Math.round(parseFloat(raw.replace(',', '.')) * 100), index: m.index, len: m[0].length });
+  while ((m = amtRe.exec(t))) {
+    const raw = (m[1] || m[2] || m[3]).replace(/,/g, '');
+    amts.push({ cents: Math.round(parseFloat(raw) * 100), start: m.index, end: m.index + m[0].length });
   }
+  if (!amts.length) return { ok: false, reason: 'No amount found. Try e.g. "$12.50 lunch at Guzman y Gomez".' };
 
-  // Merchant: after "at" / "from" (until a connector word or amount)
-  let merchant = '';
-  if ((m = t.match(/\b(?:at|from)\s+([a-z0-9'&.\- ]+?)(?=\s+(?:on|for|and|with|which|that|it|was|cost|costing|\$|\d)|\s*[,.]|\s*$)/))) merchant = m[1].trim();
-  merchant = merchant.replace(/^(the)\s+/, '');
-
-  // Items: "on X and Y", "for X, Y", or "X $3, Y $4"
+  // Several amounts each right after a word = itemised ("milk $3.10 and bread $4.50 at Coles").
   let items = [];
-  const pairRe = /([a-z][a-z' \-]{1,40}?)\s*(?:for|was|is|costing|cost|at)?\s*\$\s?(\d+(?:[.,]\d{1,2})?)/g;
-  const pairs = [];
-  while ((m = pairRe.exec(t))) {
-    let name = m[1].replace(/\b(i|spent|bought|paid|got|on|for|and|some|a|an|the|plus|then|also|total|of|at|it|cost|was)\b/g, ' ').replace(/\s+/g, ' ').trim();
-    if (merchant && name.endsWith(merchant)) name = name.slice(0, -merchant.length).trim();
-    if (name && name.length > 1) pairs.push({ name, total: Math.round(parseFloat(m[2].replace(',', '.')) * 100) });
-  }
-  let total = null;
-  if (pairs.length >= 2) {
-    items = pairs.map((p) => ({ name: p.name, qty: 1, total: p.total }));
-    total = items.reduce((s, i) => s + i.total, 0);
+  let total;
+  let rest = t;
+  if (amts.length >= 2) {
+    let prevEnd = 0;
+    for (const a of amts) {
+      const name = cleanPhrase(t.slice(prevEnd, a.start).replace(/\b(at|from)\b.*$/, '').replace(FILLER, ' ').replace(/\band\b/g, ' '));
+      if (name) items.push({ name, qty: 1, total: a.cents });
+      prevEnd = a.end;
+    }
+    total = items.reduce((s, i) => s + i.total, 0) || Math.max(...amts.map((a) => a.cents));
+    rest = amts.reduceRight((acc, a) => acc.slice(0, a.start) + ' ⟨$⟩ ' + acc.slice(a.end), t);
   } else {
-    total = amts.length ? Math.max(...amts.map((a) => a.cents)) : null;
-    const im = t.match(/\b(?:on|for)\s+(?:some\s+|a\s+|an\s+)?([a-z][a-z' ,\-]+?)(?=\s+(?:at|from|on|for|\$|\d)|\s*[.]|\s*$)/);
-    if (im) {
-      items = im[1].split(/,|\band\b|&/).map((s) => s.trim()).filter((s) => s && s.length > 1 && !/^(me|it|that|this|them)$/.test(s))
-        .map((name) => ({ name, qty: 1, total: null }));
-      if (items.length === 1) items[0].total = total;
-    }
+    total = amts[0].cents;
+    rest = t.slice(0, amts[0].start) + ' ⟨$⟩ ' + t.slice(amts[0].end);
   }
-  if (!merchant && !items.length) {
-    // "coffee 5.50" or "petrol 60"
-    const left = t.replace(/\$\s?\d+(?:[.,]\d{1,2})?|\b\d+(?:[.,]\d{2})?\b/g, ' ')
-      .replace(/\b(i|spent|bought|paid|got|on|for|and|some|a|an|the|dollars?|bucks|aud|me|just|today)\b/g, ' ').replace(/\s+/g, ' ').trim();
+
+  // ---- merchant: everything after the last "at"/"from" (keeps names like "Kebabs on High") ----
+  let merchant = '';
+  let before = rest;
+  const mm = [...rest.matchAll(/\b(at|from)\s+(?!⟨\$⟩)/g)].pop();
+  if (mm) {
+    merchant = rest.slice(mm.index + mm[0].length);
+    before = rest.slice(0, mm.index);
+    // "... at Woolworths on milk and bread" or "... from Coles for $12": the part after on/for is items/price if it looks like it.
+    merchant = merchant.replace(/\s*(?:for\s+)?⟨\$⟩\s*/g, ' ');
+    const tail = merchant.match(/\s(on|for)\s+(.+)$/);
+    if (tail && ITEM_HINT.test(tail[2])) { before += ' ' + tail[2]; merchant = merchant.slice(0, tail.index); }
+    merchant = cleanPhrase(merchant.replace(/⟨\$⟩/g, ' ').replace(/\s+(for|on)\s*$/, ''));
+  }
+
+  if (!items.length) {
+    const left = cleanPhrase(before.replace(/⟨\$⟩/g, ' ').replace(FILLER, ' '));
     if (left) {
-      if (income) merchant = left; else items = [{ name: left, qty: 1, total }];
+      if (income && !merchant) merchant = left;
+      else if (!income) items = splitItems(left).map((name) => ({ name, qty: 1, total: null }));
     }
+    if (items.length === 1) items[0].total = total;
   }
-  if (total == null) return { ok: false, reason: 'No amount found. Try e.g. "$12 coffee at Gloria Jeans".' };
+  if (income) items = [];
   return {
     ok: true,
     date,
     amount: income ? total : -total,
-    merchant: titleCaseLocal(merchant),
+    merchant: nameCase(merchant),
     description: (input || '').trim(),
-    items: items.map((i) => ({ ...i, name: titleCaseLocal(i.name) })),
+    items: items.map((i) => ({ ...i, name: capFirst(i.name) })),
   };
 }
+function nameCase(s) {
+  return titleCaseLocal(s).replace(/(?!^)\b(On|The|Of|And|In|At|By|Y)\b/g, (w) => w.toLowerCase()).replace(/^./, (c) => c.toUpperCase());
+}
+function capFirst(s) { s = (s || '').trim(); return s.charAt(0).toUpperCase() + s.slice(1); }
 
 function titleCaseLocal(s) { return (s || '').replace(/\b([a-z])/g, (m) => m.toUpperCase()); }
 

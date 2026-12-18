@@ -50,6 +50,7 @@ export const MERCHANT_RULES = [
 
 // Item lexicon for receipt / dictation line items: keyword -> [category, subcategory, product]
 export const ITEM_RULES = [
+  ['Takeaway', [['kebab', 'Kebab'], ['burger', 'Burger'], ['sandwich', 'Sandwich'], ['sushi', 'Sushi'], ['lunch', 'Lunch'], ['dinner', 'Dinner'], ['breakfast', 'Breakfast'], ['meal', 'Meal'], ['takeaway', 'Takeaway'], ['fish and chips', 'Fish and chips'], ['pie', 'Pie'], ['sausage roll', 'Sausage roll'], ['gozleme', 'Gozleme'], ['dumplings', 'Dumplings'], ['pho', 'Pho'], ['curry', 'Curry'], ['ramen', 'Ramen']]],
   ['Dairy & eggs', [['milk', 'Milk'], ['cheese', 'Cheese'], ['yoghurt', 'Yoghurt'], ['yogurt', 'Yoghurt'], ['butter', 'Butter'], ['cream', 'Cream'], ['eggs', 'Eggs'], ['egg', 'Eggs'], ['margarine', 'Butter']]],
   ['Bakery', [['bread', 'Bread'], ['loaf', 'Bread'], ['rolls', 'Bread rolls'], ['wraps', 'Wraps'], ['croissant', 'Pastries'], ['muffin', 'Pastries'], ['cake', 'Cake']]],
   ['Fruit & veg', [['banana', 'Bananas'], ['bananas', 'Bananas'], ['apple', 'Apples'], ['apples', 'Apples'], ['avocado', 'Avocados'], ['avo', 'Avocados'], ['tomato', 'Tomatoes'], ['tomatoes', 'Tomatoes'], ['potato', 'Potatoes'], ['potatoes', 'Potatoes'], ['onion', 'Onions'], ['onions', 'Onions'], ['carrot', 'Carrots'], ['carrots', 'Carrots'], ['lettuce', 'Lettuce'], ['broccoli', 'Broccoli'], ['spinach', 'Spinach'], ['cucumber', 'Cucumber'], ['capsicum', 'Capsicum'], ['mushroom', 'Mushrooms'], ['mushrooms', 'Mushrooms'], ['orange', 'Oranges'], ['oranges', 'Oranges'], ['mandarin', 'Mandarins'], ['grapes', 'Grapes'], ['strawberries', 'Strawberries'], ['blueberries', 'Blueberries'], ['mango', 'Mangoes'], ['watermelon', 'Watermelon'], ['lemon', 'Lemons'], ['garlic', 'Garlic'], ['pumpkin', 'Pumpkin'], ['zucchini', 'Zucchini'], ['salad', 'Salad'], ['fruit', 'Fruit'], ['veg', 'Vegetables'], ['vegetables', 'Vegetables']]],
@@ -76,7 +77,7 @@ function escapeRe(s) { return s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'); }
 const reCache = new Map();
 function hasWord(text, kw) {
   let re = reCache.get(kw);
-  if (!re) { re = new RegExp('(^|[^a-z0-9])' + escapeRe(kw) + '($|[^a-z0-9])'); reCache.set(kw, re); }
+  if (!re) { re = new RegExp('(^|[^a-z0-9])' + escapeRe(kw) + '(?:s|es)?($|[^a-z0-9])'); reCache.set(kw, re); }
   return re.test(text);
 }
 
@@ -184,6 +185,7 @@ export function categorize(tx, learned = {}) {
     const top = Object.entries(byCat).sort((a, b) => b[1] - a[1])[0];
     if (top && top[0] !== 'Other items') {
       const groceryish = ['Dairy & eggs', 'Bakery', 'Fruit & veg', 'Meat & seafood', 'Pantry', 'Snacks', 'Drinks', 'Frozen', 'Household', 'Baby'];
+      if (top[0] === 'Takeaway') return { category: 'Eating out', subcategory: 'Takeaway', merchantKey: key, merchantName: name, how: 'items' };
       if (top[0] === 'Fuel') return { category: 'Transport', subcategory: 'Fuel', merchantKey: key, merchantName: name, how: 'items' };
       if (tx.items.length >= 3 || groceryish.includes(top[0]) && tx.items.length > 1) return { category: 'Groceries', subcategory: 'Supermarket', merchantKey: key, merchantName: name, how: 'items' };
       if (top[0] === 'Drinks' || top[0] === 'Bakery') return { category: 'Eating out', subcategory: 'Cafe', merchantKey: key, merchantName: name, how: 'items' };
