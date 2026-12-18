@@ -68,6 +68,8 @@ export async function readReceipt(file, onProgress) {
   onProgress && onProgress({ status: 'preparing photo', progress: 0 });
   const canvas = await prepare(file);
   const worker = await getWorker(onProgress);
+  // Read the receipt as one block of lines so prices on the right stay on the same line as their item.
+  await worker.setParameters({ tessedit_pageseg_mode: '6', preserve_interword_spaces: '1' });
   const { data } = await worker.recognize(canvas);
   let text = data.text;
   // Screenshots often show the amount in very large type, which the reader can skip.
@@ -77,7 +79,7 @@ export async function readReceipt(file, onProgress) {
     const small = await prepare(file, 0.5);
     await worker.setParameters({ tessedit_pageseg_mode: '11' });
     const second = (await worker.recognize(small)).data.text;
-    await worker.setParameters({ tessedit_pageseg_mode: '3' });
+    await worker.setParameters({ tessedit_pageseg_mode: '6' });
     const seen = new Set(text.split('\n').map((l) => l.trim()));
     text += '\n' + second.split('\n').filter((l) => l.trim() && !seen.has(l.trim())).join('\n');
   }

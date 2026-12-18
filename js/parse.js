@@ -201,7 +201,7 @@ function capFirst(s) { s = (s || '').trim(); return s.charAt(0).toUpperCase() + 
 function titleCaseLocal(s) { return (s || '').replace(/\b([a-z])/g, (m) => m.toUpperCase()); }
 
 // ---------- Receipt OCR text ----------
-const SKIP_LINE = /\b(sub\s*-?total|total|gst|tax|eftpos|visa|mastercard|amex|change|cash|card|balance|rounding|savings|you saved|saving|points|rewards|abn|tel|phone|invoice|receipt|thank|approved|purchase|tendered|paid|account|auth|ref\b|terminal|merchant|aid|items?\s+sold|discount total|member|everyday rewards|flybuys|qty|tap)\b/i;
+const SKIP_LINE = /\b(sub\s*-?total|total|gst|tax|eftpos|visa|mastercard|amex|change|cash|card|balance|rounding|savings|you saved|saving|points|rewards|abn|tel|phone|invoice|receipt|thank|approved|purchase|tendered|paid|account|auth|ref\b|terminal|merchant|aid|items?\s+sold|discount total|member|everyday rewards|flybuys|tap)\b/i;
 
 export function parseReceipt(text, ref = new Date()) {
   const lines = (text || '').split(/\r?\n/).map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
@@ -221,26 +221,44 @@ export function parseReceipt(text, ref = new Date()) {
       if (pm) total = parseMoney(pm[pm.length - 1].replace(/\s/g, ''));
     }
   }
+  // Supermarket receipts (Coles, Woolworths, Aldi) put the price at the end of the line. Quantity and weight
+  // often go on a line of their own under the name: "Qty 2 @ $3.50 each  7.00" or "0.856 kg NET @ $3.90/kg  3.34".
+  const tidy = (x) => x.replace(/[^A-Za-z0-9%&'. \-/]/g, ' ').replace(/\s+/g, ' ').trim().replace(/\b([A-Z])([A-Z]+)\b/g, (m, a, b) => a + b.toLowerCase());
+  let pendingName = null;
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i];
-    if (SKIP_LINE.test(l)) continue;
+    if (SKIP_LINE.test(l)) { pendingName = null; continue; }
     const pm = l.match(priceRe);
-    if (!pm) continue;
-    let name = l.slice(0, pm.index).replace(/[^A-Za-z0-9%&'. \-/]/g, ' ').replace(/\s+/g, ' ').trim();
-    let price = parseMoney(pm[1].replace(/\s/g, ''));
+    const qtyLine = l.match(/^(?:qty\s*)?(\d+(?:\.\d+)?)\s*(kg|g)?\s*(?:net\s*)?(?:@|x|at)\s*\$?\s?(\d+[.,]\d{2})(?:\s*\/\s*(kg|ea|each))?/i);
+    if (!pm) {
+      // a name line waiting for its quantity/price line
+      pendingName = /[A-Za-z]{3,}/.test(l) && !qtyLine ? l : null;
+      continue;
+    }
+    const price = parseMoney(pm[1].replace(/\s/g, ''));
     if (price == null) continue;
+    if (qtyLine) {
+      const nm = pendingName || (items.length && !priceRe.test(lines[i - 1] || '') ? lines[i - 1] : null);
+      if (!nm) continue;
+      const weight = qtyLine[2] ? (qtyLine[2].toLowerCase() === 'g' ? +qtyLine[1] / 1000 : +qtyLine[1]) : null;
+      const it = { name: tidy(nm), qty: weight ? 1 : Math.round(+qtyLine[1]) || 1, total: price };
+      if (weight) it.weightKg = weight;
+      items.push(it);
+      pendingName = null;
+      continue;
+    }
+    let name = tidy(l.slice(0, pm.index));
     let qty = 1;
     const qm = name.match(/^(\d+)\s*[@x]\s*\$?\d+[.,]\d{2}\s*/i) || name.match(/(\d+)\s*@\s*\$?\d+[.,]\d{2}/i);
     if (qm) { qty = +qm[1]; name = name.replace(qm[0], '').trim(); }
-    // Qty line on its own ("2 @ $1.50") belongs to previous line's name.
+    if (price < 0 && items.length) { items[items.length - 1].total += price; items[items.length - 1].discount = (items[items.length - 1].discount || 0) - price; pendingName = null; continue; }
     if (!/[A-Za-z]{2,}/.test(name)) {
-      const prev = items.length && i > 0 && !priceRe.test(lines[i - 1]) ? lines[i - 1] : null;
-      if (prev && /[A-Za-z]{2,}/.test(prev)) name = prev.replace(/[^A-Za-z0-9%&'. \-/]/g, ' ').trim(); else if (i > 0 && /[A-Za-z]{2,}/.test(lines[i - 1]) && !priceRe.test(lines[i - 1])) name = lines[i - 1].trim(); else continue;
+      if (pendingName) name = tidy(pendingName); else continue;
     }
-    if (/^(price|discount|promo|special)\b/i.test(name) && price < 0 && items.length) { items[items.length - 1].total += price; continue; }
-    if (price < 0 && items.length) { items[items.length - 1].total += price; continue; }
+    if (/^(price|discount|promo|special|saving|less)\b/i.test(name) && items.length) { items[items.length - 1].total -= Math.abs(price); continue; }
+    pendingName = null;
     if (name.length < 2) continue;
-    items.push({ name: name.replace(/\b([A-Z])([A-Z]+)\b/g, (m, a, b) => a + b.toLowerCase()), qty, total: price });
+    items.push({ name, qty, total: price });
   }
   // Payment screenshots (bank app, Apple Wallet) have no TOTAL line: use a line that is only an amount, e.g. "-$18.50".
   if (total == null) {
@@ -256,6 +274,19 @@ export function parseReceipt(text, ref = new Date()) {
   const sum = items.reduce((s, it) => s + it.total, 0);
   if (total == null && items.length) total = sum;
   return { merchant, date: date || todayStr(ref), time, total, items, itemSum: sum };
+}
+
+// One typed item: "Chicken kebab 18.50", "2 x milk $3.10", "bread" (no price).
+export function parseItemLine(text) {
+  let t = (text || '').trim();
+  if (!t) return null;
+  let qty = 1, m;
+  if ((m = t.match(/^(\d+)\s*(?:x|×)\s+/i))) { qty = +m[1]; t = t.slice(m[0].length); }
+  let total = null;
+  if ((m = t.match(/\s*(?:for|at|=)?\s*\$?\s?(\d+(?:[.,]\d{1,2})?)\s*(?:dollars?)?$/i)) && m.index > 0) { total = Math.round(parseFloat(m[1].replace(',', '.')) * 100); t = t.slice(0, m.index); }
+  t = t.replace(/\s+/g, ' ').trim();
+  if (!t) return null;
+  return { name: t.charAt(0).toUpperCase() + t.slice(1), qty, total };
 }
 
 // ---------- CSV ----------

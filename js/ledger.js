@@ -37,10 +37,13 @@ export function buildTx(raw, learned) {
 
 export function enrichItem(i, learned) {
   const c = classifyItem(i.name, learned);
-  const size = parseSize(i.name);
+  const size = i.weightKg ? { qty: i.weightKg, unit: 'kg' } : parseSize(i.name);
   const qty = i.qty || 1;
   const total = i.total == null ? null : i.total;
   const out = { name: i.name, qty, total, category: c.category, subcategory: c.subcategory, product: c.product };
+  if (i.weightKg) out.weightKg = i.weightKg;
+  if (i.discount) out.discount = i.discount;
+  if (i.addedByHand) out.addedByHand = true;
   if (total != null) {
     out.unitPrice = Math.round(total / qty);
     if (size) { out.size = size; out.perUnit = Math.round(total / qty / size.qty); out.perUnitLabel = '/' + size.unit; }

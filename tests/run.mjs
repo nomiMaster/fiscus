@@ -111,3 +111,31 @@ console.log(fails ? `${fails} FAILED` : 'ALL PASSED');
   eq('screenshot matches spoken', [res.added, res.merged], [0, 1]);
 }
 console.log(fails ? `${fails} FAILED` : 'ALL PASSED');
+{
+  const coles = `Coles Supermarkets Australia Pty Ltd
+Coles Geelong West
+ABN 45 004 189 708
+TAX INVOICE
+COLES FULL CREAM MILK 3L 4.65
+BANANAS PER KG
+0.856 kg NET @ $3.90/kg 3.34
+TIM TAM ORIGINAL 200G
+Qty 2 @ $3.50 each 7.00
+^ COLES CHICKEN BREAST FILLET 1KG 13.00
+PROMOTIONAL PRICE -2.00
+HELGAS MIXED GRAIN 750G 6.00
+SUBTOTAL 31.99
+TOTAL $31.99
+Rounding 0.00
+MASTERCARD 31.99
+GST INCLUDED IN TOTAL 0.91
+You saved $2.00
+18/12/2026 14:22`;
+  const r = parseReceipt(coles, new Date(2026, 11, 18, 15));
+  console.log(JSON.stringify(r.items));
+  eq('coles total', r.total, 3199);
+  eq('coles items', r.items.map(i=>[i.name, i.qty, i.total]), [['Coles Full Cream Milk 3L',1,465],['Bananas Per Kg',1,334],['Tim Tam Original 200G',2,700],['Coles Chicken Breast Fillet 1KG',1,1100],['Helgas Mixed Grain 750G',1,600]]);
+  eq('coles sum = total', r.itemSum, 3199);
+  eq('coles time', r.time, '14:22');
+}
+console.log(fails ? `${fails} FAILED` : 'ALL PASSED');

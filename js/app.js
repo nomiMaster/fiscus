@@ -1,12 +1,12 @@
 import * as db from './db.js';
-import { parseSpoken, parseReceipt, parseBankCSV, parseApplePayLog, looksLikeApplePayLog, todayStr, addDays, fmtDate, dayDiff } from './parse.js';
+import { parseSpoken, parseReceipt, parseItemLine, parseBankCSV, parseApplePayLog, looksLikeApplePayLog, todayStr, addDays, fmtDate, dayDiff } from './parse.js';
 import { categorize, learnMerchant, season, MERCHANT_RULES } from './categorize.js';
 import { importBatch, csvKey, applePayKey, isSpending, isEarning, enrichItem } from './ledger.js';
 import { forecast } from './forecast.js';
 import { sampleRaws, samplePlan } from './sample.js';
 
 export const APP_NAME = 'Fiscus';
-const APP_VERSION = '2.4.0';
+const APP_VERSION = '2.5.0';
 const $ = (s, el = document) => el.querySelector(s);
 const view = $('#view');
 const money = new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD' });
@@ -106,6 +106,7 @@ function go(tab) {
   window.scrollTo(0, 0);
 }
 function render() { ({ home: renderHome, activity: renderActivity, insights: renderInsights, plan: renderPlan })[state.tab](); }
+function rerenderBehind() { const y = window.scrollY; render(); window.scrollTo(0, y); }
 function rerender() { const y = window.scrollY; render(); window.scrollTo(0, y); }
 
 let toastT;
@@ -381,7 +382,9 @@ function showTx(id) {
       ${t.sources.length > 1 ? `<p class="small muted" style="margin:6px 0 0">Found in ${t.sources.length} places and joined together, so it's only counted once.</p>` : ''}
       ${t.how === 'invented' ? `<p class="small muted" style="margin:6px 0 0">New place, so ${APP_NAME} made a group for it automatically.</p>` : ''}
       ${t.description && t.description !== t.merchant ? `<p class="small muted" style="margin:8px 0 0">${esc(t.description)}</p>` : ''}</div>
-    ${t.items.length ? `<h4>Items</h4><div class="list">${t.items.map((i) => `<div class="li"><span class="grow"><span class="t">${esc(i.name)}</span><span class="s">${esc(i.category)} › ${esc(i.product)}${i.qty > 1 ? ` · ${i.qty} ×` : ''}${i.perUnit ? ` · ${fmt(i.perUnit)}${i.perUnitLabel}` : ''}</span></span><span class="amt">${i.total != null ? fmt(i.total) : ''}</span></div>`).join('')}</div>` : ''}
+    <h4>Items${t.items.length ? ` · ${t.items.length}` : ''}</h4><div class="list">${t.items.map((i, n) => `<div class="li"><span class="grow"><span class="t">${i.qty > 1 ? i.qty + ' × ' : ''}${esc(i.name)}</span><span class="s">${esc(i.category)} › ${esc(i.product)}${i.perUnit ? ` · ${fmt(i.perUnit)}${i.perUnitLabel}` : ''}${i.discount ? ` · saved ${fmt(i.discount)}` : ''}</span></span><span class="amt">${i.total != null ? fmt(i.total) : ''}</span><button class="x" data-rmi="${n}" aria-label="Remove item">✕</button></div>`).join('')}
+      <div style="padding:0 16px">${itemAdder()}</div></div>
+    ${t.items.length ? (() => { const sum = t.items.reduce((s2, i) => s2 + (i.total || 0), 0); return sum && Math.abs(sum - Math.abs(t.amount)) > 5 ? `<p class="small muted" style="margin:6px 4px">Items add up to ${fmt(sum)} of ${fmt(Math.abs(t.amount))}.</p>` : ''; })() : ''}
     <details style="margin:16px 4px"><summary>Wrong category? (optional)</summary>
       <p class="small muted">Pick the right one and ${APP_NAME} will remember it for ${esc(t.merchant || 'this place')} from now on.</p>
       <label class="f">Category</label><input type="text" id="ecat" list="catlist" value="${esc(t.category)}"><datalist id="catlist">${allCats.map((c) => `<option value="${esc(c)}">`).join('')}</datalist>
@@ -398,6 +401,13 @@ function showTx(id) {
       await db.putManyTx(changed); await saveLearned();
       closeSheet(); rerender(); toast(`Updated ${changed.length} ${changed.length === 1 ? 'entry' : 'entries'}`);
     };
+    const saveItems = async () => {
+      t.items = t.items.map((i) => enrichItem(i, state.learned));
+      if (!t.userCategory) { const c = categorize({ amount: t.amount, merchant: t.merchant, description: t.description, items: t.items }, state.learned); if (c.how !== 'invented' || t.how === 'invented') { t.category = c.category; t.subcategory = c.subcategory; t.how = c.how; } }
+      await db.putTx(t); showTx(t.id); rerenderBehind();
+    };
+    bindItemAdder(el, (it) => { if (it.total == null && !t.items.length) it.total = Math.abs(t.amount); t.items.push({ ...it, addedByHand: true }); saveItems(); });
+    el.querySelectorAll('[data-rmi]').forEach((b) => (b.onclick = () => { t.items.splice(+b.dataset.rmi, 1); saveItems(); }));
     $('#deltx', el).onclick = async () => { await db.delTx(t.id); state.txs = state.txs.filter((x) => x.id !== t.id); closeSheet(); rerender(); toast('Deleted'); };
   });
 }
@@ -477,6 +487,17 @@ async function onPhoto(e) {
   }
 }
 
+// Type an item yourself: "Chicken kebab 18.50", "2 x milk 3.10". Price is optional.
+function itemAdder() {
+  return `<div class="row" style="gap:8px;padding:10px 0 6px"><input type="text" id="item-new" placeholder="Add item, e.g. Chicken kebab 18.50" autocomplete="off"><button class="btn secondary" id="item-add" style="width:auto;padding:12px 16px">Add</button></div>`;
+}
+function bindItemAdder(el, onAdd) {
+  const inp = $('#item-new', el), btn = $('#item-add', el);
+  const go = () => { const it = parseItemLine(inp.value); if (!it) return inp.focus(); onAdd(it); setTimeout(() => { const n = $('#item-new'); if (n) n.focus(); }, 0); };
+  btn.onclick = go;
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+}
+
 function showReceiptReview(r, rawText) {
   const items = r.items.map((i) => ({ ...i }));
   const draw = () => {
@@ -487,10 +508,13 @@ function showReceiptReview(r, rawText) {
         <div><label class="f">Total paid ($)</label><input type="number" inputmode="decimal" step="0.01" id="r-t" value="${r.total != null ? (r.total / 100).toFixed(2) : ''}"></div></div></div>
       <h4>${items.length} items found${items.length ? ` · ${fmt(sum)}` : ''}</h4>
       ${r.total != null && items.length && Math.abs(sum - r.total) > 5 ? `<p class="small" style="margin:0 4px 8px;color:var(--warn)">Items add up to ${fmt(sum)}, not ${fmt(r.total)}. Some lines may have been misread; the total is what gets counted.</p>` : ''}
-      <div class="card" style="padding:6px 16px">${items.map((i, n) => `<div class="item-edit"><span class="grow">${esc(i.name)}</span><span class="num">${fmt(i.total)}</span><button class="x" data-rm="${n}" aria-label="Remove">✕</button></div>`).join('') || '<p class="muted small">No item lines found. The total will still be saved.</p>'}</div>
+      <div class="card" style="padding:6px 16px">${items.map((i, n) => `<div class="item-edit"><span class="grow">${i.qty > 1 ? i.qty + ' × ' : ''}${esc(i.name)}</span><span class="num">${i.total != null ? fmt(i.total) : ''}</span><button class="x" data-rm="${n}" aria-label="Remove">✕</button></div>`).join('') || '<p class="muted small">No item lines on this one. Add what you bought below if you like; the total is saved either way.</p>'}
+        ${itemAdder()}</div>
       <button class="btn" id="r-save" style="margin-top:12px">Save receipt</button>
       <details style="margin:12px 4px"><summary>Show what was read</summary><pre class="small muted" style="white-space:pre-wrap">${esc(rawText)}</pre></details>`, (el) => {
-      el.querySelectorAll('[data-rm]').forEach((b) => (b.onclick = () => { r.merchant = $('#r-m').value; r.date = $('#r-d').value; items.splice(+b.dataset.rm, 1); draw(); }));
+      const keep = () => { r.merchant = $('#r-m').value; r.date = $('#r-d').value; const tv = parseFloat($('#r-t').value); r.total = isNaN(tv) ? r.total : Math.round(tv * 100); };
+      el.querySelectorAll('[data-rm]').forEach((b) => (b.onclick = () => { keep(); items.splice(+b.dataset.rm, 1); draw(); }));
+      bindItemAdder(el, (it) => { keep(); if (it.total == null && !items.length && r.total) it.total = r.total; items.push({ ...it, addedByHand: true }); draw(); });
       $('#r-save', el).onclick = async () => {
         const total = Math.round(parseFloat($('#r-t').value) * 100) || sum;
         if (!total) return toast('Need a total to save');
