@@ -29,12 +29,12 @@ async function getWorker(onProgress) {
 }
 
 // Shrink, greyscale and boost contrast so phone photos read better.
-async function prepare(file) {
+async function prepare(file, scaleBoost = 1) {
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise((resolve, reject) => { const i = new Image(); i.onload = () => resolve(i); i.onerror = reject; i.src = url; });
     const maxW = 1700;
-    const scale = Math.min(1, maxW / img.naturalWidth);
+    const scale = Math.min(1, maxW / img.naturalWidth) * scaleBoost;
     const w = Math.round(img.naturalWidth * scale), h = Math.round(img.naturalHeight * scale);
     const c = document.createElement('canvas');
     c.width = w; c.height = h;
@@ -48,6 +48,9 @@ async function prepare(file) {
       const v = (p[i] * 0.299 + p[i + 1] * 0.587 + p[i + 2] * 0.114) | 0;
       g[j] = v; if (v < min) min = v; if (v > max) max = v;
     }
+    let mean = 0; for (let j = 0; j < g.length; j++) mean += g[j]; mean /= g.length;
+    const invert = mean < 110; // dark-mode screenshots: light text on dark background
+    if (invert) { for (let j = 0; j < g.length; j++) g[j] = 255 - g[j]; const t = min; min = 255 - max; max = 255 - t; }
     const range = Math.max(1, max - min);
     for (let i = 0, j = 0; i < p.length; i += 4, j++) {
       let v = ((g[j] - min) * 255) / range;
@@ -66,5 +69,17 @@ export async function readReceipt(file, onProgress) {
   const canvas = await prepare(file);
   const worker = await getWorker(onProgress);
   const { data } = await worker.recognize(canvas);
-  return data.text;
+  let text = data.text;
+  // Screenshots often show the amount in very large type, which the reader can skip.
+  // If no amount was found, read a half-size copy again as scattered text and add anything new.
+  if (!/\$\s?\d|\d\.\d{2}\b/.test(text)) {
+    onProgress && onProgress({ status: 'looking for the amount', progress: 0.5 });
+    const small = await prepare(file, 0.5);
+    await worker.setParameters({ tessedit_pageseg_mode: '11' });
+    const second = (await worker.recognize(small)).data.text;
+    await worker.setParameters({ tessedit_pageseg_mode: '3' });
+    const seen = new Set(text.split('\n').map((l) => l.trim()));
+    text += '\n' + second.split('\n').filter((l) => l.trim() && !seen.has(l.trim())).join('\n');
+  }
+  return text;
 }

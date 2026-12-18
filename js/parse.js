@@ -211,7 +211,7 @@ export function parseReceipt(text, ref = new Date()) {
 
   for (const l of lines.slice(0, 6)) {
     const letters = l.replace(/[^A-Za-z]/g, '');
-    if (letters.length >= 3 && !/\b(tax invoice|abn|receipt|welcome|phone|tel)\b/i.test(l) && !priceRe.test(l)) { merchant = l.replace(/[^A-Za-z0-9&' .\-]/g, '').trim(); break; }
+    if (letters.length >= 3 && !/\b(tax invoice|abn|receipt|welcome|phone|tel)\b/i.test(l) && !priceRe.test(l)) { merchant = l.replace(/[^A-Za-z0-9&' .()\-]/g, '').trim(); break; }
   }
   for (const l of lines) {
     const dm = l.match(/(\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4})|(\d{1,2}\s+[A-Za-z]{3,9}\s+\d{2,4})/);
@@ -242,9 +242,20 @@ export function parseReceipt(text, ref = new Date()) {
     if (name.length < 2) continue;
     items.push({ name: name.replace(/\b([A-Z])([A-Z]+)\b/g, (m, a, b) => a + b.toLowerCase()), qty, total: price });
   }
+  // Payment screenshots (bank app, Apple Wallet) have no TOTAL line: use a line that is only an amount, e.g. "-$18.50".
+  if (total == null) {
+    const solo = lines.map((l) => l.match(/^[-–−]?\s*(?:AUD|A)?\s*\$\s?(\d{1,5}(?:,\d{3})*[.,]\s?\d{2})\s*(?:AUD)?$/i)).filter(Boolean).map((x) => parseMoney(x[1].replace(/\s/g, '')));
+    if (solo.length) { total = Math.max(...solo); items.length = 0; }
+  }
+  let time = null;
+  for (const l of lines) {
+    const tm = l.match(/\b(\d{1,2}):(\d{2})(?::\d{2})?\s*(am|pm)?\b/i);
+    if (tm && +tm[1] < 24) { let h = +tm[1]; if (tm[3]) { h %= 12; if (/p/i.test(tm[3])) h += 12; } time = `${String(h).padStart(2, '0')}:${tm[2]}`; break; }
+  }
+  merchant = merchant.replace(/\s*\([^)]*\)\s*$/, '').trim();
   const sum = items.reduce((s, it) => s + it.total, 0);
   if (total == null && items.length) total = sum;
-  return { merchant, date: date || todayStr(ref), total, items, itemSum: sum };
+  return { merchant, date: date || todayStr(ref), time, total, items, itemSum: sum };
 }
 
 // ---------- CSV ----------

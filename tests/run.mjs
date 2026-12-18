@@ -98,3 +98,16 @@ console.log(fails ? `${fails} FAILED` : 'ALL PASSED');
   r = importBatch(fresh(), [{...parseSpoken('coffee $5 at Gloria Jeans', ref), source:'dictation'}], L); eq('no time merges', [r.added, r.merged], [0, 1]);
 }
 console.log(fails ? `${fails} FAILED` : 'ALL PASSED');
+{
+  const shot = `Kebabs on High (Norlane)\n\nNorlane, VIC\n\n-$18.50\n\nFri 18 Dec 2026, 01:40 PM (Syd/Melb time)\nMastercard ses 9952\n\nReceipt number: V635204852472`;
+  const r = parseReceipt(shot, new Date(2026, 11, 18, 15));
+  eq('bank screenshot', [r.merchant, r.total, r.date, r.time, r.items.length], ['Kebabs on High', 1850, '2026-12-18', '13:40', 0]);
+  const noAmt = parseReceipt(shot.replace('-$18.50\n', ''), new Date(2026, 11, 18, 15));
+  eq('screenshot w/o amount', noAmt.total, null);
+  // spoken kebab then screenshot of same purchase -> one entry
+  const L = {}; let d = [];
+  let res = importBatch(d, [{...parseSpoken('Chicken kebab for $18.5 from Kebabs on High', new Date(2026,11,18,14)), source:'dictation'}], L); d = res.toSave;
+  res = importBatch(d, [{ date: r.date, time: r.time, amount: -r.total, merchant: r.merchant, items: r.items, source: 'receipt' }], L);
+  eq('screenshot matches spoken', [res.added, res.merged], [0, 1]);
+}
+console.log(fails ? `${fails} FAILED` : 'ALL PASSED');

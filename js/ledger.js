@@ -73,8 +73,7 @@ export function findMatch(existing, tx) {
     }
     const similar = sharesWord(e.merchant + ' ' + e.description, tx.merchant + ' ' + tx.description);
     // A manual entry only merges with an entry that has no items yet (bank/Apple Pay).
-    if (fam === 'manual' && e.items.length) continue;
-    if (fam === 'receipt' && e.items.length) continue;
+    if ((fam === 'manual' || fam === 'receipt') && e.items.length && tx.items.length && !similar) continue;
     if (!similar && dd > 1 && fam !== 'receipt' && !fams.has('receipt')) continue;
     const score = (similar ? 10 : 0) - dd;
     if (score > bestScore) { bestScore = score; best = e; }

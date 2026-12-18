@@ -6,7 +6,7 @@ import { forecast } from './forecast.js';
 import { sampleRaws, samplePlan } from './sample.js';
 
 export const APP_NAME = 'Fiscus';
-const APP_VERSION = '2.3.0';
+const APP_VERSION = '2.4.0';
 const $ = (s, el = document) => el.querySelector(s);
 const view = $('#view');
 const money = new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD' });
@@ -452,7 +452,7 @@ function saySheet() {
       const raws = parsed.filter((r) => r.ok).map((r) => ({ date: r.date, amount: r.amount, merchant: r.merchant, description: r.description, items: r.items, source: 'dictation', rawText: r.description, time: r.time }));
       const res = await ingest(raws);
       closeSheet(); rerender();
-      toast(res.merged ? 'Saved, and matched with your Apple Pay or bank entry' : `Saved ${res.added} ${res.added === 1 ? 'entry' : 'entries'}`);
+      toast(res.merged ? 'Saved and matched to an entry you already had, so it counts once' : `Saved ${res.added} ${res.added === 1 ? 'entry' : 'entries'}`);
     };
     ta.focus(); // inside the tap, so iOS opens the keyboard (with its mic key) straight away
   });
@@ -494,9 +494,9 @@ function showReceiptReview(r, rawText) {
       $('#r-save', el).onclick = async () => {
         const total = Math.round(parseFloat($('#r-t').value) * 100) || sum;
         if (!total) return toast('Need a total to save');
-        const res = await ingest([{ date: $('#r-d').value || todayStr(), amount: -Math.abs(total), merchant: $('#r-m').value.trim(), items, source: 'receipt', description: '', rawText }]);
+        const res = await ingest([{ date: $('#r-d').value || todayStr(), amount: -Math.abs(total), merchant: $('#r-m').value.trim(), items, source: 'receipt', description: '', rawText, time: r.time }]);
         closeSheet(); rerender();
-        toast(res.merged ? 'Receipt saved and matched to your Apple Pay or bank entry' : 'Receipt saved');
+        toast(res.merged ? 'Saved and matched to an entry you already had, so it counts once' : 'Receipt saved');
       };
     });
   };
