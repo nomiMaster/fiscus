@@ -44,6 +44,7 @@ Nothing is thrown away. Each entry keeps the original text it came from (`rawTex
 | `matched` | `true` when several sources were joined into this one entry |
 | `importKeys` | keys used to skip duplicates on re-import |
 | `bankDate` | statement date if it differs |
+| `time` | time of day `HH:MM` if known (Apple Pay, or said aloud) |
 | `items` | line items (below) |
 | `createdAt` | when it was saved (ms since 1970) |
 | `sample` | `true` for sample data |

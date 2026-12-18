@@ -83,3 +83,18 @@ console.log(fails ? `${fails} FAILED` : 'ALL PASSED');
   eq('cat kebab', categorize({amount:-1850, merchant:'Kebabs on High', items:[{name:'Chicken kebab'}]}).category, 'Eating out');
 }
 console.log(fails ? `${fails} FAILED` : 'ALL PASSED');
+{
+  const t1 = parseSpoken('coffee $5 at Gloria Jeans at 8:30am', ref);
+  eq('time spoken', [t1.time, t1.merchant, t1.amount], ['08:30', 'Gloria Jeans', -500]);
+  const t2 = parseSpoken('$5 coffee at 3pm from Gloria Jeans', ref);
+  eq('time 3pm', [t2.time, t2.merchant], ['15:00', 'Gloria Jeans']);
+  // two $5 coffees same day: morning Apple Pay, afternoon spoken -> stay separate; matching time -> merge
+  const L = {}; let db2 = [];
+  const ap2 = parseApplePayLog('2026-12-16T08:31:00+11:00|$5.00|Gloria Jeans|Visa', ref);
+  eq('ap time', ap2[0].time, '08:31');
+  let r = importBatch(db2, ap2.map(a=>({...a, source:'applepay', importKey: applePayKey(a)})), L); db2 = r.toSave; const base = JSON.stringify(db2); const fresh = () => JSON.parse(base);
+  r = importBatch(fresh(), [{...parseSpoken('coffee $5 at Gloria Jeans at 3pm', ref), source:'dictation'}], L); eq('different time stays separate', [r.added, r.merged], [1, 0]);
+  r = importBatch(fresh(), [{...parseSpoken('coffee $5 at Gloria Jeans at 8:45am', ref), source:'dictation'}], L); eq('same time merges', [r.added, r.merged], [0, 1]);
+  r = importBatch(fresh(), [{...parseSpoken('coffee $5 at Gloria Jeans', ref), source:'dictation'}], L); eq('no time merges', [r.added, r.merged], [0, 1]);
+}
+console.log(fails ? `${fails} FAILED` : 'ALL PASSED');

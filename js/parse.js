@@ -120,6 +120,17 @@ export function parseSpoken(input, ref = new Date()) {
   }
   t = t.replace(/\b(day before yesterday|yesterday|today|this morning|this arvo|this afternoon|tonight|last night|\d+\s*days?\s*ago|(?:last|on)\s+(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday)|on\s+(?:the\s+)?\d{1,2}(?:st|nd|rd|th)?(?:\s+of)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\b/g, ' ');
 
+  // Optional time of day: "at 2pm", "around 9:30 am", "14:05".
+  let time = null;
+  if ((m = t.match(/\b(?:at|around|about|@)?\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)(?=\s|$)/))) {
+    let h = +m[1] % 12; if (m[3][0] === 'p') h += 12;
+    time = `${String(h).padStart(2, '0')}:${m[2] || '00'}`;
+    t = t.replace(m[0], ' ');
+  } else if ((m = t.match(/\b(?:at|around|about|@)?\s*([01]?\d|2[0-3]):([0-5]\d)\b(?!\s*(?:dollars?|bucks))/))) {
+    time = `${m[1].padStart(2, '0')}:${m[2]}`;
+    t = t.replace(m[0], ' ');
+  }
+
   const income = /\b(got paid|paid me|pay ?day|salary|wages?|income|earned|received|refund(?:ed)?|got back|deposit)\b/.test(t);
 
   // ---- amounts: "$18.5", "$18.50", "18.50", or a bare number before for/at/from/end ----
@@ -175,6 +186,7 @@ export function parseSpoken(input, ref = new Date()) {
   return {
     ok: true,
     date,
+    time,
     amount: income ? total : -total,
     merchant: nameCase(merchant),
     description: (input || '').trim(),
@@ -338,7 +350,8 @@ export function parseApplePayLog(text, ref = new Date()) {
     if (!date || !cents) continue;
     // The Transaction trigger reports purchases as positive amounts; treat them as spending.
     const isRefund = /refund|-/.test(amt);
-    out.push({ date, amount: isRefund ? Math.abs(cents) : -Math.abs(cents), merchant, card, stamp: when, rawText: line });
+    const tm = (when || '').match(/T(\d{2}):(\d{2})/) || (when || '').match(/\b(\d{1,2}):(\d{2})\b/);
+    out.push({ date, time: tm ? `${tm[1].padStart(2, '0')}:${tm[2]}` : null, amount: isRefund ? Math.abs(cents) : -Math.abs(cents), merchant, card, stamp: when, rawText: line });
   }
   return out;
 }

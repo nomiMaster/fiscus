@@ -1,5 +1,5 @@
 // Offline support. App files are cached on install; the receipt reader is cached the first time it's used.
-const VERSION = 'app-v2.2.0';
+const VERSION = 'app-v2.3.0';
 const SHELL = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'js/app.js', 'js/db.js', 'js/parse.js', 'js/categorize.js', 'js/ledger.js', 'js/forecast.js', 'js/ocr.js', 'js/sample.js', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
 const VENDOR = 'app-vendor-v1';
 

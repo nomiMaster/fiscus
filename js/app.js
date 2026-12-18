@@ -6,7 +6,7 @@ import { forecast } from './forecast.js';
 import { sampleRaws, samplePlan } from './sample.js';
 
 export const APP_NAME = 'Fiscus';
-const APP_VERSION = '2.2.0';
+const APP_VERSION = '2.3.0';
 const $ = (s, el = document) => el.querySelector(s);
 const view = $('#view');
 const money = new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD' });
@@ -375,7 +375,7 @@ function showTx(id) {
   openSheet(`<div style="text-align:center;margin:8px 0 16px">${icon(t.category, 56).replace('class="ico"', 'class="ico" style="margin:0 auto 10px;border-radius:18px"')}
       <div style="font-size:20px;font-weight:700">${esc(t.merchant || t.category)}</div>
       <div style="font-size:38px;font-weight:750;letter-spacing:-.03em" class="num ${t.amount > 0 ? 'pos' : ''}">${t.amount > 0 ? '+' : '−'}${fmt(Math.abs(t.amount))}</div>
-      <div class="muted small">${dayLabel(t.date)}</div></div>
+      <div class="muted small">${dayLabel(t.date)}${t.time ? ', ' + t.time : ''}</div></div>
     <div class="card"><div class="row between"><span class="muted">Category</span><span style="font-weight:600">${esc(t.category)} › ${esc(t.subcategory)}</span></div>
       <div class="row between" style="margin-top:10px;align-items:flex-start"><span class="muted">From</span><span style="text-align:right">${t.sources.map((s) => `<span class="tag">${sourceLabel(s)}</span>`).join('')}</span></div>
       ${t.sources.length > 1 ? `<p class="small muted" style="margin:6px 0 0">Found in ${t.sources.length} places and joined together, so it's only counted once.</p>` : ''}
@@ -430,7 +430,7 @@ function saySheet() {
       pv.innerHTML = parsed.map((r) => {
         if (!r.ok) return `<div class="preview bad">${esc(r.reason)}</div>`;
         const c = categorize({ amount: r.amount, merchant: r.merchant, description: r.description, items: r.items.map((i) => enrichItem(i, state.learned)) }, state.learned);
-        return `<div class="preview row">${icon(c.category, 34)}<span class="grow"><b style="display:block">${esc(r.merchant || r.items.map((i) => i.name).join(', ') || c.category)}</b><span class="small muted">${dayLabel(r.date)} · ${esc(c.category)} › ${esc(c.subcategory)}${r.items.length ? ' · ' + r.items.map((i) => esc(i.name)).join(', ') : ''}</span></span><b class="num ${r.amount > 0 ? 'pos' : ''}">${r.amount > 0 ? '+' : '−'}${fmt(Math.abs(r.amount))}</b></div>`;
+        return `<div class="preview row">${icon(c.category, 34)}<span class="grow"><b style="display:block">${esc(r.merchant || r.items.map((i) => i.name).join(', ') || c.category)}</b><span class="small muted">${dayLabel(r.date)}${r.time ? ' ' + r.time : ''} · ${esc(c.category)} › ${esc(c.subcategory)}${r.items.length ? ' · ' + r.items.map((i) => esc(i.name)).join(', ') : ''}</span></span><b class="num ${r.amount > 0 ? 'pos' : ''}">${r.amount > 0 ? '+' : '−'}${fmt(Math.abs(r.amount))}</b></div>`;
       }).join('');
       sv.disabled = !parsed.some((r) => r.ok);
     };
@@ -449,7 +449,7 @@ function saySheet() {
       try { rec.start(); } catch { mic.classList.remove('live'); }
     };
     sv.onclick = async () => {
-      const raws = parsed.filter((r) => r.ok).map((r) => ({ date: r.date, amount: r.amount, merchant: r.merchant, description: r.description, items: r.items, source: 'dictation', rawText: r.description }));
+      const raws = parsed.filter((r) => r.ok).map((r) => ({ date: r.date, amount: r.amount, merchant: r.merchant, description: r.description, items: r.items, source: 'dictation', rawText: r.description, time: r.time }));
       const res = await ingest(raws);
       closeSheet(); rerender();
       toast(res.merged ? 'Saved, and matched with your Apple Pay or bank entry' : `Saved ${res.added} ${res.added === 1 ? 'entry' : 'entries'}`);

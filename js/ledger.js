@@ -31,6 +31,7 @@ export function buildTx(raw, learned) {
     createdAt: Date.now(),
     ...(raw.sample ? { sample: true } : {}),
     ...(raw.rawText ? { rawText: raw.rawText } : {}),
+    ...(raw.time ? { time: raw.time } : {}),
   };
 }
 
@@ -65,6 +66,11 @@ export function findMatch(existing, tx) {
     const dd = Math.abs(dayDiff(e.date, tx.date));
     const win = fam === 'bank' || fams.has('bank') ? 4 : 2;
     if (dd > win) continue;
+    // If both sides know the time of day and it's more than 90 minutes apart on the same day, they're different purchases.
+    if (e.time && tx.time && dd === 0) {
+      const mins = (s) => +s.slice(0, 2) * 60 + +s.slice(3, 5);
+      if (Math.abs(mins(e.time) - mins(tx.time)) > 90) continue;
+    }
     const similar = sharesWord(e.merchant + ' ' + e.description, tx.merchant + ' ' + tx.description);
     // A manual entry only merges with an entry that has no items yet (bank/Apple Pay).
     if (fam === 'manual' && e.items.length) continue;
@@ -81,6 +87,7 @@ export function mergeInto(e, tx, learned) {
   for (const s of tx.sources) if (!e.sources.includes(s)) e.sources.push(s);
   for (const k of tx.importKeys) if (!e.importKeys.includes(k)) e.importKeys.push(k);
   if (tx.items.length && !e.items.length) e.items = tx.items;
+  if (tx.time && !e.time) e.time = tx.time;
   const nicer = (src) => src === 'receipt' || src === 'dictation' || src === 'manual' || src === 'applepay';
   if (tx.merchant && (nicer(tx.sources[0]) && (e.sources.length === 2 && e.sources[0] === 'csv'))) e.merchant = tx.merchant;
   if (!e.description && tx.description) e.description = tx.description;
