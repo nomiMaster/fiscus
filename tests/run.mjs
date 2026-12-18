@@ -1,0 +1,70 @@
+import { parseSpoken, parseReceipt, parseBankCSV, parseApplePayLog } from '../js/parse.js';
+import { categorize, cleanMerchant, classifyItem } from '../js/categorize.js';
+import { importBatch, csvKey, applePayKey } from '../js/ledger.js';
+import { forecast } from '../js/forecast.js';
+let fails = 0;
+const eq = (name, a, b) => { const ok = JSON.stringify(a) === JSON.stringify(b); if (!ok) { fails++; console.log('FAIL', name, JSON.stringify(a), '!=', JSON.stringify(b)); } else console.log('ok  ', name); };
+const ref = new Date(2026, 11, 16, 12);
+let r = parseSpoken('spent $45.20 at Woolworths on milk and bread yesterday', ref);
+eq('spoken amount', r.amount, -4520); eq('spoken merchant', r.merchant, 'Woolworths'); eq('spoken date', r.date, '2026-12-15'); eq('spoken items', r.items.map(i=>i.name), ['Milk','Bread']);
+r = parseSpoken('coffee 5.50', ref); eq('coffee', [r.amount, r.items[0]?.name], [-550, 'Coffee']);
+r = parseSpoken('twenty five dollars petrol at BP', ref); eq('words', [r.amount, r.merchant], [-2500, 'Bp']);
+r = parseSpoken('got paid 1200 dollars', ref); eq('income', r.amount, 120000);
+r = parseSpoken('milk $3.10 and bread $4.50 at Coles last Monday', ref); eq('pairs', [r.amount, r.items.map(i=>[i.name,i.total]), r.merchant, r.date], [-760, [['Milk',310],['Bread',450]], 'Coles', '2026-12-14']);
+console.log(JSON.stringify(parseSpoken('12 dollars 50 for lunch at Guzman', ref)));
+const receipt = `WOOLWORTHS
+Metro Town Hall
+TAX INVOICE ABN 88 000 014 675
+WW FULL CREAM MILK 2L 3.10
+HELGAS WHOLEMEAL BREAD 5.50
+BANANAS CAVENDISH 2.85
+2 @ $1.50
+COKE NO SUGAR 1.25L 3.00
+SUBTOTAL 14.45
+TOTAL 14.45
+EFTPOS 14.45
+12/12/2026 10:41`;
+r = parseReceipt(receipt, ref); console.log(JSON.stringify(r));
+eq('receipt total', r.total, 1445); eq('receipt date', r.date, '2026-12-12'); eq('receipt merchant', r.merchant, 'WOOLWORTHS');
+const cba = `12/12/2026,-14.45,"WOOLWORTHS 1234 SYDNEY NS AUS Card xx1234 Value Date: 12/12/2026",+1000.00
+13/12/2026,-60.00,"BP EXPRESS PARRAMATTA NS AUS",+940.00
+15/12/2026,+1500.00,"Salary ACME PTY LTD",+2440.00
+15/12/2026,-5.00,"GLORIA JEANS",+2435.00
+15/12/2026,-5.00,"GLORIA JEANS",+2430.00`;
+const p = parseBankCSV(cba, ref); eq('cba rows', p.rows.length, 5); console.log(JSON.stringify(p.rows[0]));
+const westpac = `Bank Account,Date,Narrative,Debit Amount,Credit Amount,Balance,Categories,Serial
+032000123456,13/12/2026,EFTPOS PURCHASE COLES 0456,25.30,,1200.00,OTHER,
+032000123456,14/12/2026,DEPOSIT PAYROLL,,800.00,2000.00,INCOME,`;
+const w = parseBankCSV(westpac, ref); eq('westpac', w.rows.map(x=>[x.date,x.amount]), [['2026-12-13',-2530],['2026-12-14',80000]]);
+const nab = `Date,Amount,Account Number,,Transaction Type,Transaction Details,Balance,Category,Merchant Name
+14 Dec 26,-12.50,123,,EFTPOS DEBIT,V1234 GUZMAN Y GOMEZ SYDNEY,100.00,Dining,Guzman Y Gomez`;
+const n = parseBankCSV(nab, ref); eq('nab', [n.rows[0].date, n.rows[0].amount, n.rows[0].merchant], ['2026-12-14', -1250, 'Guzman Y Gomez']);
+const ing = `Date,Description,Credit,Debit,Balance
+14/12/2026,Visa Purchase - Receipt 123 Netflix.com Melbourne,,-18.99,500`;
+eq('ing', parseBankCSV(ing, ref).rows[0].amount, -1899);
+eq('clean', cleanMerchant('WOOLWORTHS 1234 SYDNEY NS AUS Card xx1234 Value Date: 12/12/2026').key, 'woolworths sydney');
+eq('cat bp', categorize({amount:-6000, merchant:'BP EXPRESS PARRAMATTA'}).category, 'Transport');
+eq('cat uber eats', categorize({amount:-3000, merchant:'UBER *EATS'}).subcategory, 'Delivery');
+eq('lunch', parseSpoken('12 dollars 50 for lunch at Guzman', ref).amount, -1250);
+eq('pb', classifyItem('Kraft Peanut Butter 375g').product, 'Spreads');
+eq('cat unknown', categorize({amount:-3000, merchant:'Zorbas Emporium'}), {category:'Other', subcategory:'Zorbas Emporium', merchantKey:'zorbas emporium', merchantName:'Zorbas Emporium', how:'invented'});
+eq('item milk', classifyItem('WW FULL CREAM MILK 2L').product, 'Milk');
+// Matching: apple pay + receipt + csv for one purchase = one transaction
+const learned = {};
+let db = [];
+const ap = parseApplePayLog('2026-12-12T10:41:00+11:00|$14.45|Woolworths|Visa\n2026-12-15T08:00:00+11:00|$5.00|Gloria Jeans|Visa', ref);
+let res = importBatch(db, ap.map(a=>({...a, source:'applepay', importKey: applePayKey(a)})), learned); db = res.toSave; eq('ap added', res.added, 2);
+const rec = parseReceipt(receipt, ref);
+res = importBatch(db, [{date: rec.date, amount: -rec.total, merchant: rec.merchant, items: rec.items, source:'receipt'}], learned); eq('receipt merged', res.merged, 1);
+db = db.map(t => res.toSave.find(x=>x.id===t.id) || t);
+res = importBatch(db, p.rows.map(r=>({...r, source:'csv', importKeyBase: csvKey(r)})), learned);
+eq('csv: merged/added', [res.merged, res.added], [2, 3]);
+const all = [...db.filter(t=>!res.toSave.find(x=>x.id===t.id)), ...res.toSave];
+res = importBatch(all, p.rows.map(r=>({...r, source:'csv', importKeyBase: csvKey(r)})), learned); eq('csv reimport dupes', res.dupes, 5);
+const wool = all.find(t=>t.amount===-1445); eq('merged woolies', [wool.sources, wool.items.length, wool.category], [['applepay','receipt','csv'], 4, 'Groceries']);
+// Forecast
+const f = forecast({balance: 50000, buffer: 0, rate: 3000, hoursPerWeek: 20, payEvery:'fortnightly', nextPayDay:'2026-12-18', bills:[{name:'Rent', amount: 90000, every:'fortnightly', next:'2026-12-17'},{name:'Phone', amount:3500, every:'monthly', next:'2026-12-28'}], variable:[{name:'Petrol', perWeek: 7000}], planned:[]}, '2026-12-16', '2027-01-15', '2026-12-16');
+console.log(JSON.stringify({e:f.earnings, x:f.expenses, s:f.savings, low:f.low, short:f.shortfall, end:f.endBalance}));
+eq('forecast pay count', f.events.filter(e=>e.kind==='pay').length, 3);
+eq('forecast shortfall', !!f.shortfall, true);
+console.log(fails ? `${fails} FAILED` : 'ALL PASSED');
